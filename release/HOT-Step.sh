@@ -17,8 +17,8 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 export HOT_STEP_ROOT="$DIR"
 
 # Restart state belongs to the profile, independent of the active data folder.
-RESTART_MARKER="$("$DIR/runtime/bin/node" "$DIR/profile-path.mjs")" || exit 1
-[ -n "$RESTART_MARKER" ] || exit 1
+RESTART_MARKER="$("$DIR/runtime/bin/node" "$DIR/profile-path.mjs")" || { echo "[HOT-Step] Could not determine the profile folder (runtime/bin/node profile-path.mjs failed)." >&2; exit 1; }
+[ -n "$RESTART_MARKER" ] || { echo "[HOT-Step] Could not determine the profile folder (profile-path.mjs printed nothing)." >&2; exit 1; }
 
 # Open browser after a short delay (desktop only — silent on headless)
 if [ "$(uname)" = "Darwin" ]; then OPENER=open; else OPENER=xdg-open; fi

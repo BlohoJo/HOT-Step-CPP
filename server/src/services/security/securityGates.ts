@@ -3,7 +3,7 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
 import { CSP_REPORT_PATH } from '../../contracts/csp.js';
-import { buildAllowedHosts, isAllowedHost, isAllowedOrigin, originRejection, parseCorsOrigins } from './originPolicy.js';
+import { ALLOW_ANY_HOST, buildAllowedHosts, isAllowedHost, isAllowedOrigin, originRejection, parseCorsOrigins } from './originPolicy.js';
 
 export interface SecurityGateOptions {
   serverHost?: string;
@@ -11,17 +11,38 @@ export interface SecurityGateOptions {
   allowedHosts?: string;
 }
 
+/** One log line per distinct refused Host or Origin value, capped so a scanner can't flood
+ *  the log. Without this a proxy that rewrites Host (Colab, some tunnels) leaves nothing in
+ *  the server log to explain the browser's 403. */
+const seenRefusals = new Set<string>();
+function logRefusal(kind: 'Host' | 'Origin', value: string | undefined, hint: string): void {
+  const v = String(value ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0, 200);
+  const key = `${kind}:${v}`;
+  if (seenRefusals.has(key) || seenRefusals.size >= 50) return;
+  seenRefusals.add(key);
+  console.warn(`[Security] Refused request: ${kind} "${v}" is not allowed. ${hint}`);
+}
+
 export function applySecurityGates(app: Express, opts: SecurityGateOptions = {}): void {
   const corsOrigins = parseCorsOrigins(opts.corsOrigins);
   const allowedHosts = buildAllowedHosts(opts.serverHost, corsOrigins, opts.allowedHosts);
+  if (allowedHosts.has(ALLOW_ANY_HOST)) {
+    console.warn('[Security] ALLOWED_HOSTS=* : the Host allowlist (DNS rebinding guard) is off. Only use this behind an authenticating reverse proxy.');
+  }
   // Host allowlist first: refuses DNS rebinding before anything else runs.
   app.use((req, res, next) => {
-    if (!isAllowedHost(req.get('host'), allowedHosts)) { res.status(403).json({ error: 'Host not allowed' }); return; }
+    if (!isAllowedHost(req.get('host'), allowedHosts)) {
+      logRefusal('Host', req.get('host'), 'Add it to ALLOWED_HOSTS (or the origin to CORS_ORIGINS) and restart.');
+      res.status(403).json({ error: 'Host not allowed' }); return;
+    }
     next();
   });
   app.use((req, res, next) => {
     const status = originRejection(req.method, req.path, req.get('origin'), corsOrigins, req.get('host'));
-    if (status) { res.status(status).json({ error: 'Origin not allowed' }); return; }
+    if (status) {
+      logRefusal('Origin', req.get('origin'), 'Add it to CORS_ORIGINS and restart.');
+      res.status(status).json({ error: 'Origin not allowed' }); return;
+    }
     next();
   });
   app.use(cors((req, cb) => {

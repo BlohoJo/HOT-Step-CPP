@@ -42,6 +42,20 @@ test('the helper prints the same marker from two release folders sharing one pro
   assert.equal(run('new'), a);
 });
 
+test('the helper still prints the marker when the release folder is reached through a symlink', t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hs launcher link '));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const real = path.join(base, 'real', 'HOT-Step');
+  fs.mkdirSync(real, { recursive: true });
+  fs.copyFileSync(path.join(here, 'profile-path.mjs'), path.join(real, 'profile-path.mjs'));
+  const link = path.join(base, 'link');
+  try { fs.symlinkSync(path.join(base, 'real'), link, 'dir'); }
+  catch { t.skip('symlinks not permitted here'); return; }
+  const out = execFileSync(process.execPath, [path.join(link, 'HOT-Step', 'profile-path.mjs')],
+    { env: { ...process.env, HOT_STEP_PROFILE_DIR: path.join(base, 'profile') }, cwd: real, encoding: 'utf8' }).trim();
+  assert.equal(out, path.join(base, 'profile', 'restart-requested'));
+});
+
 test('launchers set HOT_STEP_ROOT to their own folder and never pin the data root or profile', () => {
   const bat = fs.readFileSync(path.join(here, 'HOT-Step.bat'), 'utf8');
   const sh = fs.readFileSync(path.join(here, 'HOT-Step.sh'), 'utf8');

@@ -1,4 +1,5 @@
 // Match dataroot/paths.ts profileDir and RESTART_MARKER_FILE.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,16 @@ export function restartMarker(env = process.env, platform = process.platform, ho
   return paths.join(profile, 'restart-requested');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** True when this file is the script node was started with. import.meta.url is the
+ *  real path (node resolves symlinks for ES modules), so argv[1] must be too, or an
+ *  install reached through a symlinked folder prints nothing and the launcher stops. */
+function isMain(argv1) {
+  if (!argv1) return false;
+  let real = path.resolve(argv1);
+  try { real = fs.realpathSync(real); } catch { /* keep the resolved path */ }
+  return real === fileURLToPath(import.meta.url);
+}
+
+if (isMain(process.argv[1])) {
   process.stdout.write(restartMarker() + '\n');
 }
