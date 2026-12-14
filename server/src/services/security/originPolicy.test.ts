@@ -65,6 +65,19 @@ test('host allowlist', async () => {
     assert.equal(isAllowedHost(h, allowed), false, h);
 });
 
+test('ALLOWED_HOSTS=* turns the host allowlist off, other entries still parse', async () => {
+  const { buildAllowedHosts, isAllowedHost, ALLOW_ANY_HOST } = await import('./originPolicy.js');
+  const any = buildAllowedHosts('0.0.0.0', [], ' * , studio.lan');
+  assert.equal(any.has(ALLOW_ANY_HOST), true);
+  assert.equal(any.has('studio.lan'), true);
+  for (const h of ['3001-gpu-t4-abc.europe-west4.prod.r.colab.dev', 'evil.example:3001', undefined, 'localhost:3001'])
+    assert.equal(isAllowedHost(h, any), true, String(h));
+  // A hostname that merely contains an asterisk is not a wildcard.
+  const literal = buildAllowedHosts(undefined, [], 'a*b');
+  assert.equal(literal.has(ALLOW_ANY_HOST), false);
+  assert.equal(isAllowedHost('evil.example', literal), false);
+});
+
 test('IPv6 same-origin compare is case-insensitive', () => {
   assert.equal(isAllowedOrigin('http://[FE80::1]:3001', [], '[fe80::1]:3001'), true);
   assert.equal(isAllowedOrigin('http://[fe80::1]:3001', [], '[FE80::1]:3001'), true);

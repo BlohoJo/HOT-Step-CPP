@@ -1212,9 +1212,10 @@ test('versioned package unzipped over an old install: its in-app data moves besi
   assert.equal(JSON.parse((conn.prepare('SELECT generation_params FROM songs').get() as any).generation_params).p, path.join(l.library, 'audio', 'a.wav'));
   conn.close();
   // The flat engine still in the install folder is not the one config starts.
+  // config.ts picks the platform's binary name, so the fixture's .exe only matches on Windows.
   const c = loadConfig(v.env);
   assert.equal(c.root, v.payload);
-  assert.equal(c.exe, path.join(v.payload, 'engine', 'ace-server.exe'));
+  assert.equal(c.exe, path.join(v.payload, 'engine', process.platform === 'win32' ? 'ace-server.exe' : 'ace-server'));
   assert.equal(c.data, l.library);
 });
 

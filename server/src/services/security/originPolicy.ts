@@ -70,15 +70,25 @@ function isIpLiteral(h: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || (h.includes(':') && /^[0-9a-f:.]+$/.test(h));
 }
 
+/** `ALLOWED_HOSTS=*` disables the Host allowlist. Meant only for a server that sits behind
+ *  an authenticating reverse proxy which rewrites the Host header to a name that cannot be
+ *  known in advance (Colab's port proxy). The Origin policy is unaffected. */
+export const ALLOW_ANY_HOST = '*';
+
 /** Hostnames allowed in the Host header besides loopback and IP literals: SERVER_HOST,
- *  the hosts of CORS_ORIGINS, and ALLOWED_HOSTS (comma list, for LAN or MagicDNS names). */
+ *  the hosts of CORS_ORIGINS, and ALLOWED_HOSTS (comma list, for LAN or MagicDNS names).
+ *  Contains ALLOW_ANY_HOST when ALLOWED_HOSTS has a `*` entry. */
 export function buildAllowedHosts(serverHost: string | undefined, corsOrigins: readonly string[], allowedHostsEnv: string | undefined): Set<string> {
   const set = new Set<string>();
   if (serverHost && serverHost.trim()) set.add(hostnameOf(serverHost));
   for (const o of corsOrigins) {
     try { set.add(hostnameOf(new URL(o).host)); } catch { /* ignore malformed */ }
   }
-  for (const h of (allowedHostsEnv ?? '').split(',')) if (h.trim()) set.add(hostnameOf(h));
+  for (const h of (allowedHostsEnv ?? '').split(',')) {
+    const t = h.trim();
+    if (t === ALLOW_ANY_HOST) set.add(ALLOW_ANY_HOST);
+    else if (t) set.add(hostnameOf(t));
+  }
   return set;
 }
 
@@ -86,6 +96,7 @@ export function buildAllowedHosts(serverHost: string | undefined, corsOrigins: r
  *  literals pass; other hostnames must be listed. A missing Host header is allowed. */
 export function isAllowedHost(hostHeader: string | undefined, allowed: ReadonlySet<string>): boolean {
   if (!hostHeader || !hostHeader.trim()) return true;
+  if (allowed.has(ALLOW_ANY_HOST)) return true;
   const h = hostnameOf(hostHeader);
   if (isLoopbackHost(h) || isIpLiteral(h)) return true;
   return allowed.has(h);
