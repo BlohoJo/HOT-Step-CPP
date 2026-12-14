@@ -4,6 +4,19 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Release tag to build (e.g. v1.6.0a). Lets "Run workflow" be started from
+          a branch whose workflow file is newer than the tag's; the tag's source is
+          checked out and built. Leave empty to build the tag the run was started on.
+        required: false
+        type: string
+      move_latest:
+        description: Also move the :latest image tag to this build
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,30 +36,55 @@ jobs:
         shell: bash
         env:
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_MOVE_LATEST: ${{ inputs.move_latest }}
           # owner/repo of whichever repository runs this workflow, so forks publish
           # to their own GHCR namespace instead of trying to push to the upstream one.
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v[0-9][0-9A-Za-z._-]*$ || ${#GITHUB_REF_NAME} -gt 128 ]]; then
-            echo "::error::Run this workflow on a v* release tag, not a branch."
+          # Under the release event GITHUB_REF is refs/tags/<release tag>, same as a tag push.
+          # A manual run may instead name the tag in the "tag" input, so it can be started
+          # from a branch (the tag's own workflow file may predate a fix).
+          if [[ -n "$INPUT_TAG" ]]; then
+            tag=$INPUT_TAG
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            echo "::error::Run this workflow on a v* release tag, or fill in the 'tag' input when running it from a branch."
             exit 1
           fi
-          # Under the release event GITHUB_REF is refs/tags/<release tag>, same as a tag push.
-          # Prereleases and hyphenated tags (-CI-Test) get their own tag but never move :latest.
+          if [[ ! "$tag" =~ ^v[0-9][0-9A-Za-z._-]*$ || ${#tag} -gt 128 ]]; then
+            echo "::error::'$tag' is not a v* release tag."
+            exit 1
+          fi
+          # :latest moves for a non-prerelease, non-hyphenated (-CI-Test) release event;
+          # a manual run moves it only when asked to.
+          move_latest=false
+          if [[ -n "$INPUT_TAG" ]]; then
+            [[ "$INPUT_MOVE_LATEST" == true ]] && move_latest=true
+          elif [[ "$RELEASE_PRERELEASE" != true && "$tag" != *-* ]]; then
+            move_latest=true
+          fi
           # GHCR requires a lowercase image name; the GitHub repo name may not be.
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          images="$image:$GITHUB_REF_NAME"
-          if [[ "$RELEASE_PRERELEASE" != true && "$GITHUB_REF_NAME" != *-* ]]; then
+          images="$image:$tag"
+          if [[ "$move_latest" == true ]]; then
             images+=$'\n'"$image:latest"
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           { echo "images<<EOF"; echo "$images"; echo "EOF"; } >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # Build the release tag's source even when started from a branch.
+          ref: refs/tags/${{ steps.version.outputs.tag }}
           submodules: false
+
+      - name: Record built revision
+        id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Initialize required submodules
         run: |
@@ -81,7 +119,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.tag }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
           build-args: |
             CUDA_ARCHS=75-virtual;80-virtual;86-real;89-real;90-real;120a-real
             ENABLE_TRT=0
