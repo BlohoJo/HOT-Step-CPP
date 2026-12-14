@@ -23,6 +23,9 @@ jobs:
         shell: bash
         env:
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          # owner/repo of whichever repository runs this workflow, so forks publish
+          # to their own GHCR namespace instead of trying to push to the upstream one.
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v[0-9][0-9A-Za-z._-]*$ || ${#GITHUB_REF_NAME} -gt 128 ]]; then
             echo "::error::Run this workflow on a v* release tag, not a branch."
@@ -30,10 +33,13 @@ jobs:
           fi
           # Under the release event GITHUB_REF is refs/tags/<release tag>, same as a tag push.
           # Prereleases and hyphenated tags (-CI-Test) get their own tag but never move :latest.
-          images="ghcr.io/scragnog/hot-step-cpp:$GITHUB_REF_NAME"
+          # GHCR requires a lowercase image name; the GitHub repo name may not be.
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          images="$image:$GITHUB_REF_NAME"
           if [[ "$RELEASE_PRERELEASE" != true && "$GITHUB_REF_NAME" != *-* ]]; then
-            images+=$'\n'"ghcr.io/scragnog/hot-step-cpp:latest"
+            images+=$'\n'"$image:latest"
           fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           { echo "images<<EOF"; echo "$images"; echo "EOF"; } >> "$GITHUB_OUTPUT"
 
@@ -73,7 +79,7 @@ jobs:
           push: true
           tags: ${{ steps.version.outputs.images }}
           labels: |
-            org.opencontainers.image.source=https://github.com/scragnog/HOT-Step-CPP
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.tag }}
             org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
