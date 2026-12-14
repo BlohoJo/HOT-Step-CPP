@@ -79,6 +79,10 @@ migration and moved off Drive.
 - **In-app updates through a tunnel** may be refused: the update routes only trust requests whose
   `Origin` matches the server's own host. Install a new release by running cell 1 with the new
   version instead.
+- **Bulk downloads and memory.** Cell 4 starts the server with `NODE_OPTIONS=--max-old-space-size=<a quarter of
+  the machine's RAM, at most 8192>`. Releases up to v1.6.0 could run out of Node's default ~2 GB heap during a long
+  Model Manager session (progress frames queued behind a slow tunnel); newer releases coalesce progress updates and
+  respect backpressure, and the larger heap is a safety net for both.
 - **MiniMax-Music3** packs are not in the cell 3 list, because they haven't been tried on a
   T4. You can still download them from the Model Manager.
 
