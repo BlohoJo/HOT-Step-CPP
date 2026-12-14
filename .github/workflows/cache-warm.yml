@@ -116,6 +116,48 @@ jobs:
           mkdir -p /tmp/glslc-save
           cp "$VULKAN_SDK/Bin/glslc.exe" /tmp/glslc-save/glslc.exe
 
+      - name: Provide unzip for setup-vulkan-sdk
+        # Git Bash on windows-2022 has no unzip. setup-vulkan-sdk only needs it on a
+        # cache miss (it unzips ninja before building the SDK from source), which is
+        # every run on a fresh fork: "unzip: command not found", exit 127. The shim
+        # wraps the image's 7-Zip. No-op when a real unzip is already on PATH.
+        if: matrix.variant == 'vulkan'
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then
+            echo "unzip already available: $(command -v unzip)"; exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/unzip-shim"
+          cat > "$RUNNER_TEMP/unzip-shim/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          # unzip [-o|-n] [-q] [-d DIR] FILE.zip [MEMBER...]  ->  7z x
+          set -euo pipefail
+          dest=.; quiet=; overwrite=-aoa; args=()
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest=$2; shift 2 ;;
+              -d*) dest=${1#-d}; shift ;;
+              -q|-qq) quiet=1; shift ;;
+              -n) overwrite=-aos; shift ;;
+              -*) shift ;;
+              *) args+=("$1"); shift ;;
+            esac
+          done
+          [ ${#args[@]} -gt 0 ] || { echo "unzip shim: no archive given" >&2; exit 2; }
+          mkdir -p "$dest"
+          if command -v cygpath >/dev/null 2>&1; then   # 7z.exe wants Windows paths
+            dest=$(cygpath -w "$dest"); args[0]=$(cygpath -w "${args[0]}")
+          fi
+          if [ -n "$quiet" ]; then
+            7z x "$overwrite" -o"$dest" -- "${args[@]}" > /dev/null
+          else
+            7z x "$overwrite" -o"$dest" -- "${args[@]}"
+          fi
+          SHIM
+          chmod +x "$RUNNER_TEMP/unzip-shim/unzip"
+          echo "$RUNNER_TEMP/unzip-shim" >> "$GITHUB_PATH"
+          echo "unzip shim installed (7z: $(command -v 7z))"
+
       - name: Install Vulkan SDK (headers + loader)
         if: matrix.variant == 'vulkan'
         uses: humbletim/setup-vulkan-sdk@v1.2.1
