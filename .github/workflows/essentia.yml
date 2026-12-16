@@ -14,10 +14,23 @@ name: Essentia
 
 on:
   workflow_call:
+    inputs:
+      linux:
+        description: Build the Linux bundle
+        type: boolean
+        default: true
+      macos:
+        description: Build the macOS bundle
+        type: boolean
+        default: true
   workflow_dispatch:
 
 jobs:
   linux:
+    # Called workflows succeed only when every job does, so release.yml calls this
+    # once per platform: a macOS runner that never gets acquired must not take the
+    # Linux archives down with it.
+    if: github.event_name == 'workflow_dispatch' || inputs.linux
     runs-on: ubuntu-22.04   # same glibc floor as build-linux
     steps:
       - name: Checkout
@@ -52,6 +65,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: github.event_name == 'workflow_dispatch' || inputs.macos
     runs-on: macos-15
     steps:
       - name: Checkout
