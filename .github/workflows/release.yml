@@ -1164,7 +1164,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────
   build-macos:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [essentia]
+    needs: [essentia-macos]
     runs-on: macos-15  # Apple Silicon — needs Xcode 16+ for std::from_chars<float>
     steps:
       - name: Checkout
@@ -1520,7 +1520,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────
   build-linux:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [essentia]
+    needs: [essentia-linux]
     runs-on: ubuntu-22.04   # 22.04 for wider glibc compatibility across distros
     strategy:
       fail-fast: true
@@ -2048,12 +2048,36 @@ jobs:
   # lives in essentia.yml so it can also be run on its own from the Actions
   # tab; both bundles are cached on the recipe hash and uploaded as tarballs
   # the packaging steps below unpack. See tools/essentia/ and #104 / #144.
-  essentia:
+  # Called once per platform: a reusable workflow only succeeds when all of its
+  # jobs do, so a single call made build-linux wait on the macOS Essentia job too.
+  # GitHub's hosted macOS arm64 runners are capacity-constrained and a job that is
+  # never acquired is cancelled after ~15 min, which used to skip every Linux
+  # archive and the draft release along with it.
+  essentia-linux:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/essentia.yml
+    with:
+      linux: true
+      macos: false
+
+  essentia-macos:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/essentia.yml
+    with:
+      linux: false
+      macos: true
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Windows and Linux gate the draft. macOS is best-effort: when its runner is
+    # not available the draft is still created, without macOS archives, and the
+    # job reports that in the summary so the maintainer can re-run the macOS jobs
+    # (Actions -> this run -> "Re-run failed jobs") or build it separately.
+    if: >-
+      !cancelled()
+      && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      && needs.build-windows.result == 'success'
+      && needs.test-windows-artifacts.result == 'success'
+      && needs.build-linux.result == 'success'
     needs: [build-windows, test-windows-artifacts, build-macos, build-linux]
     runs-on: ubuntu-latest
     permissions:
@@ -2077,6 +2101,18 @@ jobs:
           find artifacts -type f \( -name "*.zip" -o -name "*.tar.gz" -o -name "*.sha256" \) ! -name "essentia-*" -exec cp {} release-assets/ \;
           echo "=== Release assets ==="
           ls -lah release-assets/
+
+      - name: Note missing macOS archives
+        if: needs.build-macos.result != 'success'
+        env:
+          MACOS_RESULT: ${{ needs.build-macos.result }}
+        run: |
+          echo "::warning title=macOS archives missing::build-macos finished as '$MACOS_RESULT' (usually: no macOS arm64 runner was available). The draft is created without macOS archives; re-run the failed jobs to add them before publishing."
+          {
+            echo "### macOS archives missing"
+            echo "build-macos finished as \`$MACOS_RESULT\`. The draft release has no macOS archives."
+            echo "Re-run the failed jobs of this run to build them, then upload the archives to the draft before publishing."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate release notes
         run: |
